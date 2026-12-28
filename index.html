@@ -25,12 +25,18 @@
         <label><span class="sr">종료일</span><input type="date" id="to"></label>
       </div>
       <label class="log"><input type="checkbox" id="log"> 로그 눈금</label>
+      <label class="log"><input type="checkbox" id="crash" checked> 미국 증시 폭락 시점</label>
     </div>
     <div class="board">
       <div class="plot">
         <div id="chart"></div>
         <div id="tip" hidden></div>
         <p class="note" id="base"></p>
+        <div id="crash-box">
+          <h3>미국 증시 폭락 시점</h3>
+          <p class="note">나스닥이 고점에서 저점까지 20% 넘게 떨어진 때 가운데 널리 알려진 것입니다. 누르면 그 시기를 크게 봅니다.</p>
+          <ul id="crashes"></ul>
+        </div>
       </div>
       <div class="lists">
         <fieldset><legend>가격</legend><div id="list-price"></div></fieldset>

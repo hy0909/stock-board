@@ -35,6 +35,19 @@ const CLUES = [
   { id: "wti", chg: "%", why: "유가가 오르면 기업 비용과 물가가 함께 오릅니다." },
   { id: "gold", chg: "%", why: "불안할 때 금을 찾는 사람이 늘어납니다." },
 ];
+// 나스닥 종가의 고점과 저점. 20% 넘게 떨어진 때 가운데 널리 알려진 것만 담았다
+const CRASHES = [
+  ["1973-01-11", "1974-10-03", "오일 쇼크", -59.9],
+  ["1987-08-27", "1987-10-28", "블랙 먼데이", -36.0],
+  ["1989-10-09", "1990-10-16", "걸프전과 경기 침체", -33.0],
+  ["1998-07-20", "1998-10-08", "러시아 채무 불이행", -29.5],
+  ["2000-03-10", "2002-10-09", "닷컴 거품 붕괴", -77.9],
+  ["2007-10-31", "2009-03-09", "세계 금융 위기", -55.6],
+  ["2018-08-29", "2018-12-24", "금리 인상과 무역 갈등", -23.6],
+  ["2020-02-19", "2020-03-23", "코로나19", -30.1],
+  ["2021-11-19", "2022-12-28", "물가 급등과 금리 인상", -36.4],
+  ["2024-12-16", "2025-04-08", "미국 관세 충격", -24.3],
+].map(([a, b, name, drop], i) => ({ n: i + 1, a: Date.parse(a) / 864e5, b: Date.parse(b) / 864e5, name, drop }));
 const RANGES = [["1년", 1], ["3년", 3], ["5년", 5], ["10년", 10], ["20년", 20], ["전체", 0]];
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -45,7 +58,7 @@ const dot = d => iso(d).replace(/-/g, ".");
 const color = s => `var(--c${s.c})`;
 const signed = (v, n = 1) => (v > 0 ? "+" : "") + num(v, n);
 let data, first, last;
-const state = { from: 0, to: 0, range: 0, log: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
+const state = { from: 0, to: 0, range: 0, log: true, crash: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
 
 /** d 이하인 마지막 위치 (없으면 -1) */
 function at(arr, d) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m] <= d ? lo = m + 1 : hi = m; } return lo - 1; }
@@ -77,6 +90,19 @@ function lists() {
     box.onchange = () => { box.checked ? state.on.add(s.id) : state.on.delete(s.id); draw(); };
     const key = el("span", { className: "key" }); key.style.background = color(s);
     return el("label", { className: "item", title: dot(data[s.id].d.at(-1)) + " 기준" }, box, key, el("span", { textContent: s.name }), el("span", { className: "val", textContent: s.f(v.at(-1)) }));
+  }));
+}
+
+function crashes() {
+  $("crashes").replaceChildren(...CRASHES.map(c => {
+    const y0 = iso(c.a).slice(0, 4), y1 = iso(c.b).slice(0, 4);
+    const b = el("button", { type: "button", title: `${dot(c.a)} – ${dot(c.b)}` }, el("i", { textContent: c.n }), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: (y0 === y1 ? y0 : `${y0}–${y1}`) + ` · ${signed(c.drop)}%` })));
+    b.onclick = () => {
+      state.from = Math.max(first, c.a - 180); state.to = Math.min(last, c.b + 365);
+      state.range = null; state.log = false; syncInputs(); syncRange(); draw();
+      $("chart").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    };
+    return el("li", {}, b);
   }));
 }
 
@@ -112,7 +138,7 @@ function timeTicks(a, b, w) {
   return out;
 }
 
-let hover = null;
+let hover = null, syncRange;
 function draw() {
   const host = $("chart"), W = Math.max(280, host.clientWidth), small = W < 640;
   $("tip").hidden = true;
@@ -120,7 +146,16 @@ function draw() {
   const price = all.filter(x => x.s.pane === "price"), rate = all.filter(x => x.s.pane === "rate");
   table(all);
   if (!all.length) { hover = null; $("base").textContent = ""; host.replaceChildren(el("p", { className: "empty", textContent: state.on.size ? "이 기간에는 표시할 자료가 없습니다. 기간을 넓혀 주세요." : "표시할 항목을 목록에서 골라 주세요." })); return; }
-  const L = 52, R = small ? 10 : 112, TOP = 30, GAP = 46, BOT = 26;
+  const L = 52, R = small ? 10 : 112;
+  // 번호가 겹치면 윗줄로 올린다
+  const marks = !state.crash ? [] : CRASHES.filter(c => c.b >= state.from && c.a <= state.to).map(c => {
+    const px = d => L + (Math.max(state.from, Math.min(state.to, d)) - state.from) / (state.to - state.from) * (W - L - R);
+    const w = Math.max(3, px(c.b) - px(c.a)), mid = (px(c.a) + px(c.b)) / 2;
+    return { c, x: mid - w / 2, w, mid };
+  });
+  const lanes = [];
+  for (const m of marks) { let k = lanes.findIndex(x => m.mid - x >= 18); if (k < 0) k = lanes.length; lanes[k] = m.mid; m.lane = k; }
+  const TOP = 30 + lanes.length * 18, GAP = 46, BOT = 26;
   const hp = price.length ? (rate.length ? (small ? 250 : 340) : (small ? 340 : 500)) : 0;
   const hr = rate.length ? (price.length ? (small ? 140 : 180) : (small ? 340 : 500)) : 0;
   const H = TOP + hp + (hp && hr ? GAP : 0) + hr + BOT;
@@ -135,7 +170,8 @@ function draw() {
     if (!isPrice) lo = Math.min(lo, 0);
     if (log) { const k = (hi / lo) ** .03 || 1.01; lo /= k; hi *= k; } else { const k = (hi - lo) * .04 || 1; hi += k; if (isPrice || lo < 0) lo -= k; }
     const Y = y => log ? top + h - Math.log(y / lo) / Math.log(hi / lo) * h : top + h - (y - lo) / (hi - lo) * h;
-    root.append(svg("text", { x: 0, y: top - 12, class: "pane" }, title));
+    root.append(svg("text", { x: 0, y: top === TOP ? 18 : top - 12, class: "pane" }, title));
+    for (const m of marks) root.append(svg("rect", { x: m.x, y: top, width: m.w, height: h, class: "crash" }));
     for (const [d] of ticks) root.append(svg("line", { x1: X(d), x2: X(d), y1: top, y2: top + h, stroke: "var(--grid)" }));
     const asPct = isPrice && hi < 4;
     for (const t of log ? logTicks(lo, hi) : linTicks(lo, hi, h > 200 ? 6 : 4)) {
@@ -163,6 +199,12 @@ function draw() {
   if (hp) rows.push(...pane(price, TOP, hp, "가격 (기간 시작 대비)", true));
   if (hr) rows.push(...pane(rate, TOP + hp + (hp ? GAP : 0), hr, rate.some(x => x.s.id === "vix") ? "금리와 경제 지표 (%, VIX는 지수)" : "금리와 경제 지표 (%)", false));
   ticks.forEach(([d, t]) => root.append(svg("text", { x: Math.min(X(d), W - 18), y: H - 6, "text-anchor": "middle" }, t)));
+  for (const m of marks) {
+    const y = TOP - 10 - m.lane * 18, g = svg("g", { class: "badge" });
+    if (m.lane) g.append(svg("line", { x1: m.mid, x2: m.mid, y1: y, y2: TOP }));
+    g.append(svg("circle", { cx: m.mid, cy: y, r: 8 }), svg("text", { x: m.mid, y: y + 4, "text-anchor": "middle" }, m.c.n));
+    root.append(g);
+  }
   const cross = svg("g", { visibility: "hidden" }), line = svg("line", { y1: TOP, y2: H - BOT, stroke: "var(--sub)" });
   const dots = rows.map(r => svg("circle", { r: 4, fill: color(r.s), stroke: "var(--surface)", "stroke-width": 2 }));
   cross.append(line, ...dots); root.append(cross);
@@ -194,6 +236,8 @@ function show(i) {
     const g = r.rel && r.rel(j);
     tip.append(el("div", {}, key, el("strong", { textContent: r.s.f(r.v[j]) }), el("span", { textContent: r.s.name + (r.rel ? g >= 900 ? ` (${times(g / 100 + 1)})` : ` (${signed(g)}%)` : "") })));
   });
+  const c = state.crash && CRASHES.find(c => d >= c.a && d <= c.b);
+  if (c) tip.append(el("p", { textContent: `${c.n}. ${c.name}` }));
   tip.hidden = false;
   const w = tip.offsetWidth, max = h.W - w, left = x + 14 + w <= h.W ? x + 14 : x - 14 - w;
   tip.style.transform = `translate(${Math.max(0, Math.min(max, left))}px,34px)`;
@@ -256,8 +300,8 @@ async function start() {
   first = data.nasdaq.d[0]; last = Math.max(...SERIES.map(s => data[s.id].d.at(-1)));
   const t = new Date(j.updated);
   $("updated").textContent = `${t.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} 갱신` + (j.failed.length ? ` · 이번에 새로 받지 못한 항목: ${j.failed.map(id => SERIES.find(s => s.id === id).name).join(", ")}` : "");
-  lists();
-  const syncRange = segment($("ranges"), RANGES, () => state.range, setRange);
+  lists(); crashes();
+  syncRange = segment($("ranges"), RANGES, () => state.range, setRange);
   for (const id of ["from", "to"]) {
     $(id).min = iso(first); $(id).max = iso(last);
     $(id).onchange = () => {
@@ -268,6 +312,7 @@ async function start() {
     $(id).onblur = syncInputs;
   }
   $("log").onchange = () => { state.log = $("log").checked; draw(); };
+  $("crash").onchange = () => { state.crash = $("crash").checked; $("crash-box").hidden = !state.crash; draw(); };
   segment($("target"), [["나스닥", "nasdaq"], ["코스피", "kospi"]], () => state.target, v => { state.target = v; guess(); });
   segment($("horizon"), [["3개월 뒤", 3], ["6개월 뒤", 6], ["1년 뒤", 12]], () => state.horizon, v => { state.horizon = v; guess(); });
   setRange(0); guess();
