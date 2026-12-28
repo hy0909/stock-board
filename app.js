@@ -1,0 +1,277 @@
+"use strict";
+const DAY = 864e5;
+const STALE = 100; // 월별 자료는 늦게 발표되므로 이 날수까지는 마지막 값을 보여 준다
+const num = (v, n = 0) => v.toLocaleString("ko-KR", { minimumFractionDigits: n, maximumFractionDigits: n });
+const usd = v => "$" + num(v, v < 100 ? 2 : 0);
+const pct = v => num(v, 2) + "%";
+const SERIES = [
+  { id: "nasdaq", name: "나스닥", pane: "price", c: 1, on: 1, f: v => num(v) },
+  { id: "kospi", name: "코스피", pane: "price", c: 2, on: 1, f: v => num(v) },
+  { id: "btc", name: "비트코인", pane: "price", c: 3, on: 1, f: usd },
+  { id: "gold", name: "금", pane: "price", c: 4, on: 1, f: usd },
+  { id: "silver", name: "은", pane: "price", c: 5, on: 1, f: usd },
+  { id: "eth", name: "이더리움", pane: "price", c: 6, f: usd },
+  { id: "usdkrw", name: "원/달러 환율", pane: "price", c: 7, f: v => num(v) + "원" },
+  { id: "wti", name: "국제 유가", pane: "price", c: 8, f: usd },
+  { id: "fedfunds", name: "미국 기준금리", pane: "rate", c: 1, on: 1, f: pct },
+  { id: "us10y", name: "미국 10년 국채 금리", short: "미국 10년 금리", pane: "rate", c: 2, on: 1, f: pct },
+  { id: "krcall", name: "한국 콜금리", pane: "rate", c: 3, f: pct },
+  { id: "cpi", name: "미국 물가 상승률", pane: "rate", c: 4, f: pct },
+  { id: "unrate", name: "미국 실업률", pane: "rate", c: 5, f: pct },
+  { id: "m2", name: "미국 통화량 증가율", short: "통화량 증가율", pane: "rate", c: 6, f: pct },
+  { id: "curve", name: "장단기 금리 차", pane: "rate", c: 7, f: v => num(v, 2) + "%p" },
+  { id: "vix", name: "변동성 지수(VIX)", short: "VIX", pane: "rate", c: 8, f: v => num(v, 1) },
+];
+// 추측에 쓰는 지표. lag: 다음 달에야 알 수 있는 값이라 한 달 늦춰 비교. chg: 1년 전과 견준 변화로 비교, 없으면 값 자체로 비교
+const CLUES = [
+  { id: "fedfunds", lag: 1, chg: "p", why: "금리를 올리면 돈을 빌리는 비용이 늘어 주가에 부담이 됩니다." },
+  { id: "us10y", why: "국채 이자가 높으면 주식 대신 채권을 사려는 돈이 늘어납니다." },
+  { id: "curve", why: "10년 금리에서 2년 금리를 뺀 값입니다. 0보다 낮으면 경기 침체 신호로 봅니다." },
+  { id: "cpi", lag: 1, why: "물가가 빨리 오르면 금리를 올릴 가능성이 커집니다." },
+  { id: "unrate", lag: 1, chg: "p", why: "실업률이 빠르게 오르면 경기가 나빠지고 있다는 뜻입니다." },
+  { id: "m2", lag: 1, why: "시중에 풀린 돈이 늘면 주식으로 들어오는 돈도 늘기 쉽습니다." },
+  { id: "vix", why: "투자자가 예상하는 주가 출렁임입니다. 20을 넘으면 불안이 큰 편입니다." },
+  { id: "usdkrw", chg: "%", why: "원화 가치가 떨어지면 외국인이 한국 주식을 팔기 쉽습니다." },
+  { id: "wti", chg: "%", why: "유가가 오르면 기업 비용과 물가가 함께 오릅니다." },
+  { id: "gold", chg: "%", why: "불안할 때 금을 찾는 사람이 늘어납니다." },
+];
+const RANGES = [["1년", 1], ["3년", 3], ["5년", 5], ["10년", 10], ["20년", 20], ["전체", 0]];
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const svg = (tag, attrs = {}, text) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; return n; };
+const iso = d => new Date(d * DAY).toISOString().slice(0, 10);
+const day = s => Math.round(Date.parse(s) / DAY);
+const dot = d => iso(d).replace(/-/g, ".");
+const color = s => `var(--c${s.c})`;
+const signed = (v, n = 1) => (v > 0 ? "+" : "") + num(v, n);
+let data, first, last;
+const state = { from: 0, to: 0, range: 0, log: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
+
+/** d 이하인 마지막 위치 (없으면 -1) */
+function at(arr, d) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m] <= d ? lo = m + 1 : hi = m; } return lo - 1; }
+function shiftYears(d, n) { const t = new Date(d * DAY); t.setUTCFullYear(t.getUTCFullYear() - n); return Math.round(t / DAY); }
+
+function segment(box, options, get, set) {
+  box.replaceChildren(...options.map(([label, v]) => {
+    const b = el("button", { type: "button", textContent: label });
+    b.dataset.v = v;
+    b.onclick = () => { set(v); sync(); };
+    return b;
+  }));
+  const sync = () => box.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === String(get())));
+  sync();
+  return sync;
+}
+
+function setRange(years) {
+  state.range = years; state.to = last;
+  state.from = years ? shiftYears(last, years) : first;
+  state.log = !years || years >= 10;
+  syncInputs(); draw();
+}
+function syncInputs() { $("from").value = iso(state.from); $("to").value = iso(state.to); $("log").checked = state.log; }
+
+function lists() {
+  for (const pane of ["price", "rate"]) $("list-" + pane).replaceChildren(...SERIES.filter(s => s.pane === pane).map(s => {
+    const v = data[s.id].v, box = el("input", { type: "checkbox", checked: state.on.has(s.id) });
+    box.onchange = () => { box.checked ? state.on.add(s.id) : state.on.delete(s.id); draw(); };
+    const key = el("span", { className: "key" }); key.style.background = color(s);
+    return el("label", { className: "item", title: dot(data[s.id].d.at(-1)) + " 기준" }, box, key, el("span", { textContent: s.name }), el("span", { className: "val", textContent: s.f(v.at(-1)) }));
+  }));
+}
+
+/** 기간 안의 점과 기준값 */
+function slice(s) {
+  const { d, v } = data[s.id], a = at(d, state.from - 1) + 1, b = at(d, state.to) + 1;
+  return { s, d: d.slice(a, b), v: v.slice(a, b), base: v[a] };
+}
+
+function linTicks(lo, hi, n) {
+  const raw = (hi - lo || 1) / n, p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].find(k => k * p >= raw) * p, out = [];
+  for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + step * 1e-9; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+function logTicks(lo, hi) {
+  const out = [], a = Math.floor(Math.log10(lo)), b = Math.ceil(Math.log10(hi)), span = Math.log10(hi / lo);
+  const every = Math.ceil(span / 7), ks = span < 1.2 ? [1, 1.5, 2, 3, 5, 7] : span < 3 ? [1, 2, 5] : [1];
+  for (let e = a; e <= b; e++) if (e % every === 0) for (const k of ks) { const t = k * 10 ** e; if (t >= lo * .999 && t <= hi * 1.001) out.push(t); }
+  return out.length > 1 ? out : linTicks(lo, hi, 4);
+}
+const times = r => (r >= 1e4 ? num(r / 1e4, r < 1e5 && r % 1e4 ? 1 : 0) + "만" : num(r, r < 10 && r % 1 ? (r < 1 ? 2 : 1) : 0)) + "배";
+function timeTicks(a, b, w) {
+  const A = new Date(a * DAY), y0 = A.getUTCFullYear(), max = Math.max(3, Math.floor(w / 70)), years = (b - a) / 365.25, out = [];
+  if (years > 2.5) {
+    const step = [1, 2, 5, 10, 20].find(k => years / k <= max) || 20;
+    for (let y = Math.ceil(y0 / step) * step; ; y += step) { const d = Date.UTC(y, 0, 1) / DAY; if (d > b) break; if (d >= a) out.push([d, String(y)]); }
+  } else {
+    const step = [1, 2, 3, 6].find(k => years * 12 / k <= max) || 6;
+    for (let i = Math.ceil(A.getUTCMonth() / step) * step; ; i += step) { const d = Date.UTC(y0, i, 1) / DAY; if (d > b) break; if (d >= a) { const t = new Date(d * DAY); out.push([d, `${t.getUTCFullYear()}.${t.getUTCMonth() + 1}`]); } }
+    if (out.length < 2 && b - a > 1) return [[a, dot(a)], [b, dot(b)]];
+  }
+  return out;
+}
+
+let hover = null;
+function draw() {
+  const host = $("chart"), W = Math.max(280, host.clientWidth), small = W < 640;
+  $("tip").hidden = true;
+  const all = SERIES.filter(s => state.on.has(s.id)).map(slice).filter(x => x.d.length > 1);
+  const price = all.filter(x => x.s.pane === "price"), rate = all.filter(x => x.s.pane === "rate");
+  table(all);
+  if (!all.length) { hover = null; $("base").textContent = ""; host.replaceChildren(el("p", { className: "empty", textContent: state.on.size ? "이 기간에는 표시할 자료가 없습니다. 기간을 넓혀 주세요." : "표시할 항목을 목록에서 골라 주세요." })); return; }
+  const L = 52, R = small ? 10 : 112, TOP = 30, GAP = 46, BOT = 26;
+  const hp = price.length ? (rate.length ? (small ? 250 : 340) : (small ? 340 : 500)) : 0;
+  const hr = rate.length ? (price.length ? (small ? 140 : 180) : (small ? 340 : 500)) : 0;
+  const H = TOP + hp + (hp && hr ? GAP : 0) + hr + BOT;
+  const X = d => L + (d - state.from) / (state.to - state.from) * (W - L - R);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img", "aria-label": "주가와 지표 선그래프. 좌우 화살표 키로 날짜별 값을 볼 수 있습니다. 같은 값은 표로 보기에도 있습니다." });
+  const ticks = timeTicks(state.from, state.to, W - L - R);
+  const pane = (list, top, h, title, isPrice) => {
+    const val = (x, i) => isPrice ? x.v[i] / x.base : x.v[i];
+    let lo = Infinity, hi = -Infinity;
+    for (const x of list) for (let i = 0; i < x.v.length; i++) { const y = val(x, i); if (isPrice && state.log && y <= 0) continue; if (y < lo) lo = y; if (y > hi) hi = y; }
+    const log = isPrice && state.log;
+    if (!isPrice) lo = Math.min(lo, 0);
+    if (log) { const k = (hi / lo) ** .03 || 1.01; lo /= k; hi *= k; } else { const k = (hi - lo) * .04 || 1; hi += k; if (isPrice || lo < 0) lo -= k; }
+    const Y = y => log ? top + h - Math.log(y / lo) / Math.log(hi / lo) * h : top + h - (y - lo) / (hi - lo) * h;
+    root.append(svg("text", { x: 0, y: top - 12, class: "pane" }, title));
+    for (const [d] of ticks) root.append(svg("line", { x1: X(d), x2: X(d), y1: top, y2: top + h, stroke: "var(--grid)" }));
+    const asPct = isPrice && hi < 4;
+    for (const t of log ? logTicks(lo, hi) : linTicks(lo, hi, h > 200 ? 6 : 4)) {
+      const strong = isPrice ? t === 1 : t === 0;
+      root.append(svg("line", { x1: L, x2: W - R, y1: Y(t), y2: Y(t), stroke: strong ? "var(--sub)" : "var(--grid)", "stroke-opacity": strong ? .6 : 1 }),
+        svg("text", { x: L - 8, y: Y(t) + 4, "text-anchor": "end" }, isPrice ? (asPct ? signed((t - 1) * 100, 0) + "%" : times(t)) : num(t)));
+    }
+    const ends = [];
+    for (const x of list) {
+      let p = "", pen = "M";
+      for (let i = 0; i < x.d.length; i++) { const y = val(x, i); if (log && y <= 0) { pen = "M"; continue; } p += pen + X(x.d[i]).toFixed(1) + " " + Y(y).toFixed(1); pen = "L"; }
+      root.append(svg("path", { d: p, fill: "none", stroke: color(x.s), "stroke-width": small ? 1.5 : 2, "stroke-linejoin": "round", "data-id": x.s.id }));
+      const y = Y(val(x, x.v.length - 1)); ends.push({ x, y0: y, y });
+    }
+    if (!small) {
+      ends.sort((a, b) => a.y - b.y);
+      for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 16);
+      let max = top + h;
+      for (let i = ends.length - 1; i >= 0; i--) { ends[i].y = Math.min(ends[i].y, max); max = ends[i].y - 16; }
+      for (const e of ends) root.append(svg("path", { d: `M${X(e.x.d.at(-1))} ${e.y0}H${W - R}`, fill: "none", stroke: color(e.x.s), "stroke-width": 1, "stroke-dasharray": "2 3" }), svg("path", { d: `M${W - R + 2} ${e.y0}L${W - R + 12} ${e.y}h6`, fill: "none", stroke: color(e.x.s), "stroke-width": 1.5 }), svg("text", { x: W - R + 22, y: e.y + 4, class: "name" }, e.x.s.short || e.x.s.name));
+    }
+    return list.map(x => ({ ...x, y: i => Y(val(x, i)), rel: isPrice ? i => (x.v[i] / x.base - 1) * 100 : null }));
+  };
+  const rows = [];
+  if (hp) rows.push(...pane(price, TOP, hp, "가격 (기간 시작 대비)", true));
+  if (hr) rows.push(...pane(rate, TOP + hp + (hp ? GAP : 0), hr, rate.some(x => x.s.id === "vix") ? "금리와 경제 지표 (%, VIX는 지수)" : "금리와 경제 지표 (%)", false));
+  ticks.forEach(([d, t]) => root.append(svg("text", { x: Math.min(X(d), W - 18), y: H - 6, "text-anchor": "middle" }, t)));
+  const cross = svg("g", { visibility: "hidden" }), line = svg("line", { y1: TOP, y2: H - BOT, stroke: "var(--sub)" });
+  const dots = rows.map(r => svg("circle", { r: 4, fill: color(r.s), stroke: "var(--surface)", "stroke-width": 2 }));
+  cross.append(line, ...dots); root.append(cross);
+  const days = [...new Set(all.flatMap(x => x.d))].sort((a, b) => a - b);
+  hover = { X, W, L, R, rows, days, cross, line, dots, i: null };
+  root.onpointermove = root.onpointerdown = e => { const r = root.getBoundingClientRect(); const d = state.from + ((e.clientX - r.left) * W / r.width - L) / (W - L - R) * (state.to - state.from); show(nearest(days, d)); };
+  root.onpointerleave = hide; root.onblur = hide;
+  root.onkeydown = e => {
+    const k = { ArrowLeft: -1, ArrowRight: 1, PageUp: -52, PageDown: 52 }[e.key];
+    if (k) { e.preventDefault(); show(Math.max(0, Math.min(days.length - 1, (hover.i ?? days.length) + k))); }
+    if (e.key === "Escape") hide();
+  };
+  host.replaceChildren(root);
+  const late = price.filter(x => x.d[0] - state.from > 45);
+  $("base").textContent = price.length ? `가격은 ${dot(state.from)}의 값을 1배(0%)로 놓고 비교합니다.` + (late.length ? ` 이때 자료가 없던 항목은 처음 나온 날이 기준입니다: ${late.map(x => `${x.s.name} ${dot(x.d[0])}`).join(", ")}.` : "") : "";
+}
+function nearest(days, d) { const i = at(days, d); return i < 0 ? 0 : i + 1 < days.length && days[i + 1] - d < d - days[i] ? i + 1 : i; }
+function hide() { if (hover) { hover.cross.setAttribute("visibility", "hidden"); hover.i = null; } $("tip").hidden = true; }
+function show(i) {
+  const h = hover, d = h.days[i], tip = $("tip"), x = h.X(d); h.i = i;
+  h.cross.setAttribute("visibility", "visible"); h.line.setAttribute("x1", x); h.line.setAttribute("x2", x);
+  tip.replaceChildren(el("b", { textContent: dot(d) }));
+  h.rows.forEach((r, n) => {
+    const j = at(r.d, d), ok = j >= 0 && d - r.d[j] <= STALE;
+    h.dots[n].setAttribute("visibility", ok ? "inherit" : "hidden");
+    if (!ok) return;
+    h.dots[n].setAttribute("cx", h.X(r.d[j])); h.dots[n].setAttribute("cy", r.y(j));
+    const key = el("span", { className: "key" }); key.style.background = color(r.s);
+    const g = r.rel && r.rel(j);
+    tip.append(el("div", {}, key, el("strong", { textContent: r.s.f(r.v[j]) }), el("span", { textContent: r.s.name + (r.rel ? g >= 900 ? ` (${times(g / 100 + 1)})` : ` (${signed(g)}%)` : "") })));
+  });
+  tip.hidden = false;
+  const w = tip.offsetWidth, max = h.W - w, left = x + 14 + w <= h.W ? x + 14 : x - 14 - w;
+  tip.style.transform = `translate(${Math.max(0, Math.min(max, left))}px,34px)`;
+}
+
+function table(all) {
+  const t = $("table"); if (!all.length) { t.replaceChildren(); return; }
+  const y0 = new Date(state.from * DAY).getUTCFullYear(), y1 = new Date(state.to * DAY).getUTCFullYear(), rows = [];
+  for (let y = y1; y >= y0; y--) {
+    const end = Math.min(Date.UTC(y, 11, 31) / DAY, state.to);
+    rows.push(el("tr", {}, el("th", { scope: "row", textContent: y === y1 ? dot(end) : `${y}년 말` }), ...all.map(x => { const j = at(x.d, end); return el("td", { textContent: j >= 0 && end - x.d[j] <= STALE ? x.s.f(x.v[j]) : "–" }); })));
+  }
+  t.replaceChildren(el("thead", {}, el("tr", {}, el("th", { textContent: "시점" }), ...all.map(x => el("th", { scope: "col", textContent: x.s.name })))), el("tbody", {}, ...rows));
+}
+
+/* ---------- 추측 ---------- */
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+/** 달 번호(1970년 1월 = 0)마다 마지막 값 */
+function monthly(id) {
+  const { d, v } = data[id], m = new Map();
+  d.forEach((x, i) => { const t = new Date(x * DAY); m.set((t.getUTCFullYear() - 1970) * 12 + t.getUTCMonth(), v[i]); });
+  return m;
+}
+function study(clue, stock, h, nowMonth) {
+  const raw = monthly(clue.id), m = new Map();
+  for (const [k, v] of raw) {
+    if (!clue.chg) m.set(k, v);
+    else if (raw.has(k - 12)) m.set(k, clue.chg === "%" ? (v / raw.get(k - 12) - 1) * 100 : v - raw.get(k - 12));
+  }
+  const lastKey = Math.max(...m.keys()), now = m.get(lastKey), past = [];
+  // 이번 달은 아직 끝나지 않았으므로 결과로 쓰지 않는다
+  for (const [seen, v] of m) { const k = seen + (clue.lag || 0); if (k + h < nowMonth && stock.has(k) && stock.has(k + h)) past.push({ gap: Math.abs(v - now), r: (stock.get(k + h) / stock.get(k) - 1) * 100 }); }
+  past.sort((a, b) => a.gap - b.gap);
+  const near = past.slice(0, Math.max(12, Math.round(past.length * .2))).map(p => p.r), usual = median(past.map(p => p.r));
+  return { now, value: raw.get(lastKey), n: near.length, mid: median(near), up: near.filter(r => r > 0).length / near.length * 100, usual, diff: median(near) - usual };
+}
+function guess() {
+  const stock = monthly(state.target), h = state.horizon, nowMonth = Math.max(...stock.keys());
+  const name = SERIES.find(s => s.id === state.target).name, after = h === 12 ? "1년" : h + "개월";
+  let better = 0, worse = 0;
+  const head = ["지표", "지금", "비슷했던 달", `${after} 뒤 주가`, "오른 비율", "평소", "평소와 차이"];
+  const rows = CLUES.map(c => {
+    const s = SERIES.find(x => x.id === c.id), r = study(c, stock, h, nowMonth);
+    if (r.diff >= 1) better++; else if (r.diff <= -1) worse++;
+    const now = s.f(r.value) + (c.chg ? ` (1년 새 ${signed(r.now, c.chg === "%" ? 1 : 2)}${c.chg === "%" ? "%" : "%p"})` : "");
+    const word = r.diff >= 1 ? "▲ " : r.diff <= -1 ? "▼ " : "";
+    const cells = [now, r.n + "개", signed(r.mid) + "%", num(r.up) + "%", signed(r.usual) + "%", word + signed(r.diff) + "%p"];
+    return el("tr", {}, el("th", { scope: "row" }, s.name, el("small", { textContent: c.why })), ...cells.map((t, i) => { const td = el("td", { textContent: t }); td.dataset.h = head[i + 1]; return td; }));
+  });
+  const same = CLUES.length - better - worse;
+  $("verdict").textContent = `지표 ${CLUES.length}개 가운데 ${after} 뒤 ${name}이 평소보다 더 올랐던 쪽은 ${better}개, 덜 올랐던 쪽은 ${worse}개` + (same ? `, 비슷했던 쪽은 ${same}개입니다.` : "입니다.");
+  if (state.target === "kospi") $("verdict").textContent = $("verdict").textContent.replace("코스피이", "코스피가");
+  $("guess").replaceChildren(el("thead", {}, el("tr", {}, ...head.map(t => el("th", { scope: "col", textContent: t })))), el("tbody", {}, ...rows));
+}
+
+async function start() {
+  const res = await fetch("data/market.json", { cache: "no-cache" });
+  if (!res.ok) throw new Error(res.status);
+  const j = await res.json(); data = j.series;
+  first = data.nasdaq.d[0]; last = Math.max(...SERIES.map(s => data[s.id].d.at(-1)));
+  const t = new Date(j.updated);
+  $("updated").textContent = `${t.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} 갱신` + (j.failed.length ? ` · 이번에 새로 받지 못한 항목: ${j.failed.map(id => SERIES.find(s => s.id === id).name).join(", ")}` : "");
+  lists();
+  const syncRange = segment($("ranges"), RANGES, () => state.range, setRange);
+  for (const id of ["from", "to"]) {
+    $(id).min = iso(first); $(id).max = iso(last);
+    $(id).onchange = () => {
+      const a = day($("from").value), b = day($("to").value);
+      if (!(a >= first && b <= last && b - a >= 7)) return; // 입력 중일 수 있으므로 칸을 벗어날 때 되돌린다
+      state.from = a; state.to = b; state.range = null; syncRange(); draw();
+    };
+    $(id).onblur = syncInputs;
+  }
+  $("log").onchange = () => { state.log = $("log").checked; draw(); };
+  segment($("target"), [["나스닥", "nasdaq"], ["코스피", "kospi"]], () => state.target, v => { state.target = v; guess(); });
+  segment($("horizon"), [["3개월 뒤", 3], ["6개월 뒤", 6], ["1년 뒤", 12]], () => state.horizon, v => { state.horizon = v; guess(); });
+  setRange(0); guess();
+  let w = 0;
+  new ResizeObserver(() => { const n = $("chart").clientWidth; if (n !== w) { w = n; draw(); } }).observe($("chart"));
+}
+start().catch(e => { console.error(e); $("updated").textContent = "자료를 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요."; });

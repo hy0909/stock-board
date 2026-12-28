@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주식 지표 현황판</title>
+<meta name="description" content="나스닥과 코스피를 금, 은, 코인, 금리와 한 그래프에서 비교합니다.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23257de0'/><path d='M6 22l7-8 5 4 8-10' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>주식 지표 현황판</h1>
+  <p id="updated">자료를 불러오는 중입니다.</p>
+</header>
+<main>
+  <section aria-labelledby="h-chart">
+    <h2 id="h-chart">주가와 지표 비교</h2>
+    <div class="filters">
+      <div class="seg" id="ranges" role="group" aria-label="기간"></div>
+      <div class="dates">
+        <label><span class="sr">시작일</span><input type="date" id="from"></label>
+        <span aria-hidden="true">–</span>
+        <label><span class="sr">종료일</span><input type="date" id="to"></label>
+      </div>
+      <label class="log"><input type="checkbox" id="log"> 로그 눈금</label>
+    </div>
+    <div class="board">
+      <div class="plot">
+        <div id="chart"></div>
+        <div id="tip" hidden></div>
+        <p class="note" id="base"></p>
+      </div>
+      <div class="lists">
+        <fieldset><legend>가격</legend><div id="list-price"></div></fieldset>
+        <fieldset><legend>금리와 경제 지표</legend><div id="list-rate"></div></fieldset>
+      </div>
+    </div>
+    <details id="table-box"><summary>표로 보기</summary><div class="scroll"><table id="table"></table></div></details>
+  </section>
+
+  <section aria-labelledby="h-guess">
+    <h2 id="h-guess">지표로 추측해 보기</h2>
+    <p class="lead">지표가 지금과 비슷했던 과거의 달을 찾아, 그 뒤 주가가 어떻게 움직였는지 보여 줍니다.</p>
+    <div class="filters">
+      <div class="seg" id="target" role="group" aria-label="주가지수"></div>
+      <div class="seg" id="horizon" role="group" aria-label="이후 기간"></div>
+    </div>
+    <p id="verdict"></p>
+    <div class="scroll"><table id="guess"></table></div>
+    <p class="note">지표마다 값이 지금과 가장 가까운 달 20%를 골랐습니다. ‘평소’는 같은 지표 자료가 있는 모든 달의 중앙값입니다. 이어진 달은 결과가 서로 겹치므로 실제 사례 수는 표시된 달 수보다 적습니다. 기준금리, 물가, 실업률, 통화량은 다음 달에 알 수 있는 값이라 한 달 늦춰 비교했습니다. 과거 기록일 뿐 앞날을 보장하지 않으며, 매수나 매도를 권하지 않습니다.</p>
+  </section>
+</main>
+<footer>
+  <p>출처는 <a href="https://finance.yahoo.com/">Yahoo Finance</a>, <a href="https://fred.stlouisfed.org/">FRED(미국 세인트루이스 연준)</a>, <a href="https://www.worldbank.org/en/research/commodity-markets">세계은행</a>, <a href="https://github.com/coinmetrics/data">Coin Metrics</a>입니다.</p>
+  <p>코스피는 기준일인 1980년 1월 4일(100)에서 시작합니다. 1980년은 중간 값이 없어 직선으로 이었습니다. 1981년 1월부터 1996년 12월 10일까지는 OECD 월평균 지수를 환산한 값이고, 그 뒤는 실제 종가입니다. 금과 은은 2000년 8월까지 월평균 가격입니다. 금과 은은 1온스, 유가는 1배럴 가격입니다. 3년이 넘은 자료는 주마다 마지막 값만 표시합니다.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
