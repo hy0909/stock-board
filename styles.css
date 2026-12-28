@@ -79,7 +79,7 @@ section{padding:18px 16px;margin-top:16px}
 .lists{grid-template-columns:minmax(0,1fr)}
 .seg{display:flex;width:100%}.seg button{flex:1;padding:0 2px;height:44px}
 .dates{width:100%}.dates label{flex:1;min-width:0}.dates input{width:100%;height:44px;font-size:16px}
-#crashes{grid-template-columns:1fr 1fr;gap:4px}#crashes button{padding:6px 0;align-items:flex-start}
+#crashes{grid-template-columns:1fr 1fr;gap:4px}#crashes button{padding:6px 0;gap:6px;align-items:flex-start}#crashes small{font-size:12px;white-space:nowrap}
 .item{min-height:44px}.log{height:44px}
 #guess tr{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);padding:12px 0}
 #guess thead{display:none}#guess th,#guess td{border:0;padding:0;text-align:left;white-space:normal}
