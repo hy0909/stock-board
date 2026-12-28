@@ -48,6 +48,12 @@ const CRASHES = [
   ["2021-11-19", "2022-12-28", "물가 급등과 금리 인상", -36.4],
   ["2024-12-16", "2025-04-08", "미국 관세 충격", -24.3],
 ].map(([a, b, name, drop], i) => ({ n: i + 1, a: Date.parse(a) / 864e5, b: Date.parse(b) / 864e5, name, drop }));
+// 미국 대통령 취임일. 공화당은 보수, 민주당은 진보로 적는다
+const PRESIDENTS = [
+  ["1969-01-20", "닉슨", "보수"], ["1974-08-09", "포드", "보수"], ["1977-01-20", "카터", "진보"], ["1981-01-20", "레이건", "보수"],
+  ["1989-01-20", "부시", "보수", "아버지 부시"], ["1993-01-20", "클린턴", "진보"], ["2001-01-20", "부시", "보수", "아들 부시"], ["2009-01-20", "오바마", "진보"],
+  ["2017-01-20", "트럼프", "보수"], ["2021-01-20", "바이든", "진보"], ["2025-01-20", "트럼프", "보수"],
+].map(([a, name, camp, full], i, all) => ({ a: Date.parse(a) / 864e5, b: all[i + 1] ? Date.parse(all[i + 1][0]) / 864e5 : Infinity, name, camp, full: `${full || name}(${camp})`, cls: camp === "보수" ? "right" : "left" }));
 const RANGES = [["1년", 1], ["3년", 3], ["5년", 5], ["10년", 10], ["20년", 20], ["전체", 0]];
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -58,7 +64,7 @@ const dot = d => iso(d).replace(/-/g, ".");
 const color = s => `var(--c${s.c})`;
 const signed = (v, n = 1) => (v > 0 ? "+" : "") + num(v, n);
 let data, first, last;
-const state = { from: 0, to: 0, range: 0, log: true, crash: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
+const state = { from: 0, to: 0, range: 0, log: true, crash: true, pres: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
 
 /** d 이하인 마지막 위치 (없으면 -1) */
 function at(arr, d) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m] <= d ? lo = m + 1 : hi = m; } return lo - 1; }
@@ -93,15 +99,24 @@ function lists() {
   }));
 }
 
+/** 목록에서 고른 시기만 크게 보기 */
+function zoom(a, b) {
+  state.from = Math.max(first, a); state.to = Math.min(last, b);
+  state.range = null; state.log = false; syncInputs(); syncRange(); draw();
+  $("chart").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+function presidents() {
+  $("presidents").replaceChildren(...PRESIDENTS.map(p => {
+    const b = el("button", { type: "button" }, el("i", { className: p.cls }), el("span", {}, el("b", { textContent: p.full }), el("small", { textContent: dot(p.a) + " 취임" })));
+    b.onclick = () => zoom(p.a, p.b);
+    return el("li", {}, b);
+  }));
+}
 function crashes() {
   $("crashes").replaceChildren(...CRASHES.map(c => {
     const y0 = iso(c.a).slice(0, 4), y1 = iso(c.b).slice(0, 4);
     const b = el("button", { type: "button", title: `${dot(c.a)} – ${dot(c.b)}` }, el("i", { textContent: c.n }), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: (y0 === y1 ? y0 : `${y0}–${y1}`) + ` · ${signed(c.drop)}%` })));
-    b.onclick = () => {
-      state.from = Math.max(first, c.a - 180); state.to = Math.min(last, c.b + 365);
-      state.range = null; state.log = false; syncInputs(); syncRange(); draw();
-      $("chart").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    };
+    b.onclick = () => zoom(c.a - 180, c.b + 365);
     return el("li", {}, b);
   }));
 }
@@ -158,7 +173,8 @@ function draw() {
   const TOP = 30 + lanes.length * 18, GAP = 46, BOT = 26;
   const hp = price.length ? (rate.length ? (small ? 250 : 340) : (small ? 340 : 500)) : 0;
   const hr = rate.length ? (price.length ? (small ? 140 : 180) : (small ? 340 : 500)) : 0;
-  const H = TOP + hp + (hp && hr ? GAP : 0) + hr + BOT;
+  const END = TOP + hp + (hp && hr ? GAP : 0) + hr, H = END + BOT + (state.pres ? 44 : 0);
+  const terms = !state.pres ? [] : PRESIDENTS.filter(p => p.b > state.from && p.a < state.to);
   const X = d => L + (d - state.from) / (state.to - state.from) * (W - L - R);
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img", "aria-label": "주가와 지표 선그래프. 좌우 화살표 키로 날짜별 값을 볼 수 있습니다. 같은 값은 표로 보기에도 있습니다." });
   const ticks = timeTicks(state.from, state.to, W - L - R);
@@ -173,6 +189,7 @@ function draw() {
     root.append(svg("text", { x: 0, y: top === TOP ? 18 : top - 12, class: "pane" }, title));
     for (const m of marks) root.append(svg("rect", { x: m.x, y: top, width: m.w, height: h, class: "crash" }));
     for (const [d] of ticks) root.append(svg("line", { x1: X(d), x2: X(d), y1: top, y2: top + h, stroke: "var(--grid)" }));
+    for (const p of terms) if (p.a > state.from) root.append(svg("line", { x1: X(p.a), x2: X(p.a), y1: top, y2: top + h, class: "term" }));
     const asPct = isPrice && hi < 4;
     for (const t of log ? logTicks(lo, hi) : linTicks(lo, hi, h > 200 ? 6 : 4)) {
       const strong = isPrice ? t === 1 : t === 0;
@@ -198,14 +215,24 @@ function draw() {
   const rows = [];
   if (hp) rows.push(...pane(price, TOP, hp, "가격 (기간 시작 대비)", true));
   if (hr) rows.push(...pane(rate, TOP + hp + (hp ? GAP : 0), hr, rate.some(x => x.s.id === "vix") ? "금리와 경제 지표 (%, VIX는 지수)" : "금리와 경제 지표 (%)", false));
-  ticks.forEach(([d, t]) => root.append(svg("text", { x: Math.min(X(d), W - 18), y: H - 6, "text-anchor": "middle" }, t)));
+  ticks.forEach(([d, t]) => root.append(svg("text", { x: Math.min(X(d), W - 18), y: END + 20, "text-anchor": "middle" }, t)));
+  if (terms.length) root.append(svg("text", { x: L - 8, y: END + 52, "text-anchor": "end" }, "대통령"));
+  terms.forEach((p, i) => {
+    const y = END + 32, x0 = X(Math.max(p.a, state.from)), x1 = X(Math.min(p.b, state.to)), w = x1 - x0;
+    root.append(svg("rect", { x: x0 + .5, y, width: Math.max(1, w - 1), height: 32, class: p.cls }));
+    // 칸이 좁으면 두 줄로, 더 좁으면 비워 두고 목록과 말풍선에서 보여 준다. 맨 끝 칸은 오른쪽 여백에 적는다
+    const one = p.name.length * 11 + 34, two = Math.max(p.name.length * 11, 28), out = !small && i === terms.length - 1 && w < one;
+    if (out) root.append(svg("text", { x: x1 + 6, y: y + 20, class: "name" }, `${p.name}(${p.camp})`));
+    else if (w >= one) root.append(svg("text", { x: x0 + w / 2, y: y + 20, "text-anchor": "middle", class: "name" }, `${p.name}(${p.camp})`));
+    else if (w >= two) root.append(svg("text", { x: x0 + w / 2, y: y + 14, "text-anchor": "middle", class: "name tight" }, p.name), svg("text", { x: x0 + w / 2, y: y + 26, "text-anchor": "middle", class: "name camp" }, `(${p.camp})`));
+  });
   for (const m of marks) {
     const y = TOP - 10 - m.lane * 18, g = svg("g", { class: "badge" });
     if (m.lane) g.append(svg("line", { x1: m.mid, x2: m.mid, y1: y, y2: TOP }));
     g.append(svg("circle", { cx: m.mid, cy: y, r: 8 }), svg("text", { x: m.mid, y: y + 4, "text-anchor": "middle" }, m.c.n));
     root.append(g);
   }
-  const cross = svg("g", { visibility: "hidden" }), line = svg("line", { y1: TOP, y2: H - BOT, stroke: "var(--sub)" });
+  const cross = svg("g", { visibility: "hidden" }), line = svg("line", { y1: TOP, y2: END, stroke: "var(--sub)" });
   const dots = rows.map(r => svg("circle", { r: 4, fill: color(r.s), stroke: "var(--surface)", "stroke-width": 2 }));
   cross.append(line, ...dots); root.append(cross);
   const days = [...new Set(all.flatMap(x => x.d))].sort((a, b) => a - b);
@@ -238,6 +265,8 @@ function show(i) {
   });
   const c = state.crash && CRASHES.find(c => d >= c.a && d <= c.b);
   if (c) tip.append(el("p", { textContent: `${c.n}. ${c.name}` }));
+  const p = state.pres && PRESIDENTS.find(p => d >= p.a && d < p.b);
+  if (p) tip.append(el("p", { textContent: `대통령: ${p.full}` }));
   tip.hidden = false;
   const w = tip.offsetWidth, max = h.W - w, left = x + 14 + w <= h.W ? x + 14 : x - 14 - w;
   tip.style.transform = `translate(${Math.max(0, Math.min(max, left))}px,34px)`;
@@ -300,7 +329,7 @@ async function start() {
   first = data.nasdaq.d[0]; last = Math.max(...SERIES.map(s => data[s.id].d.at(-1)));
   const t = new Date(j.updated);
   $("updated").textContent = `${t.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} 갱신` + (j.failed.length ? ` · 이번에 새로 받지 못한 항목: ${j.failed.map(id => SERIES.find(s => s.id === id).name).join(", ")}` : "");
-  lists(); crashes();
+  lists(); crashes(); presidents();
   syncRange = segment($("ranges"), RANGES, () => state.range, setRange);
   for (const id of ["from", "to"]) {
     $(id).min = iso(first); $(id).max = iso(last);
@@ -313,6 +342,7 @@ async function start() {
   }
   $("log").onchange = () => { state.log = $("log").checked; draw(); };
   $("crash").onchange = () => { state.crash = $("crash").checked; $("crash-box").hidden = !state.crash; draw(); };
+  $("pres").onchange = () => { state.pres = $("pres").checked; $("pres-box").hidden = !state.pres; draw(); };
   segment($("target"), [["나스닥", "nasdaq"], ["코스피", "kospi"]], () => state.target, v => { state.target = v; guess(); });
   segment($("horizon"), [["3개월 뒤", 3], ["6개월 뒤", 6], ["1년 뒤", 12]], () => state.horizon, v => { state.horizon = v; guess(); });
   setRange(0); guess();

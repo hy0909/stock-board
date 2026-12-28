@@ -26,6 +26,7 @@
       </div>
       <label class="log"><input type="checkbox" id="log"> 로그 눈금</label>
       <label class="log"><input type="checkbox" id="crash" checked> 미국 증시 폭락 시점</label>
+      <label class="log"><input type="checkbox" id="pres" checked> 미국 대통령</label>
     </div>
     <div class="board">
       <div class="plot">
@@ -35,7 +36,12 @@
         <div id="crash-box">
           <h3>미국 증시 폭락 시점</h3>
           <p class="note">나스닥이 고점에서 저점까지 20% 넘게 떨어진 때 가운데 널리 알려진 것입니다. 누르면 그 시기를 크게 봅니다.</p>
-          <ul id="crashes"></ul>
+          <ul id="crashes" class="picks"></ul>
+        </div>
+        <div id="pres-box">
+          <h3>미국 대통령 집권일</h3>
+          <p class="note">공화당은 보수, 민주당은 진보로 표시했습니다. 누르면 그 임기를 크게 봅니다.</p>
+          <ul id="presidents" class="picks"></ul>
         </div>
       </div>
       <div class="lists">
