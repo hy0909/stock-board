@@ -47,6 +47,13 @@ rect.right{fill:var(--c8);fill-opacity:.22}rect.left{fill:var(--c1);fill-opacity
 #chart text.tight{font-size:11px}#chart text.camp{font-size:10px}
 .picks i.right,.picks i.left{width:14px;height:14px;border-radius:3px}
 .picks i.right{background:color-mix(in srgb,var(--c8) 45%,var(--surface))}.picks i.left{background:color-mix(in srgb,var(--c1) 45%,var(--surface))}
+[hidden]{display:none!important}
+nav{max-width:1440px;margin:16px auto 0;padding:0 32px;display:flex;gap:24px}
+nav a{color:var(--sub);text-decoration:none;font-size:17px;font-weight:600;padding:8px 2px;border-bottom:3px solid transparent}
+nav a:hover{color:var(--ink)}nav a[aria-current]{color:var(--ink);border-color:var(--ink)}
+nav+main section:first-child{margin-top:12px}
+.term.kpres{stroke-dasharray:1 4;stroke-width:1.5}
+rect.none{fill:var(--sub);fill-opacity:.2}.picks i.none{width:14px;height:14px;border-radius:3px;background:var(--sub)}
 .empty{padding:120px 16px;text-align:center;color:var(--sub)}
 fieldset{border:0;margin:0 0 16px;padding:0;min-width:0}
 legend{font-size:13px;font-weight:600;color:var(--sub);padding:0 0 4px}
@@ -79,7 +86,7 @@ footer a{color:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media (max-width:1000px){.board{grid-template-columns:minmax(0,1fr)}.lists{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}}
 @media (max-width:640px){
-header,main,footer{padding-left:16px;padding-right:16px}header{padding-top:20px}
+header,nav,main,footer{padding-left:16px;padding-right:16px}nav{margin-top:10px}nav a{padding:10px 2px}header{padding-top:20px}
 section{padding:18px 16px;margin-top:16px}
 .lists{grid-template-columns:minmax(0,1fr)}
 .seg{display:flex;width:100%}.seg button{flex:1;padding:0 2px;height:44px}

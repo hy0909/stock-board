@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주식 지표 현황판</title>
-<meta name="description" content="나스닥과 코스피를 금, 은, 코인, 금리와 한 그래프에서 비교합니다.">
+<meta name="description" content="나스닥과 코스피를 금, 은, 코인, 금리와 비교하고, 한국 아파트 가격 흐름도 봅니다.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23257de0'/><path d='M6 22l7-8 5 4 8-10' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="styles.css">
@@ -14,10 +14,12 @@
   <h1>주식 지표 현황판</h1>
   <p id="updated">자료를 불러오는 중입니다.</p>
 </header>
+<nav aria-label="화면 선택"><a href="#stock" aria-current="page">주식</a><a href="#apt">한국 아파트</a></nav>
 <main>
   <section aria-labelledby="h-chart">
     <h2 id="h-chart">주가와 지표 비교</h2>
     <div class="filters">
+      <div class="seg" id="deal" role="group" aria-label="거래 종류" data-tab="apt" hidden></div>
       <div class="seg" id="ranges" role="group" aria-label="기간"></div>
       <div class="dates">
         <label><span class="sr">시작일</span><input type="date" id="from"></label>
@@ -25,8 +27,9 @@
         <label><span class="sr">종료일</span><input type="date" id="to"></label>
       </div>
       <label class="log"><input type="checkbox" id="log"> 로그 눈금</label>
-      <label class="log"><input type="checkbox" id="crash" checked> 미국 증시 폭락 시점</label>
-      <label class="log"><input type="checkbox" id="pres" checked> 미국 대통령</label>
+      <label class="log" data-tab="stock"><input type="checkbox" id="crash" checked> 미국 증시 폭락 시점</label>
+      <label class="log" data-tab="stock"><input type="checkbox" id="pres" checked> 미국 대통령</label>
+      <label class="log"><input type="checkbox" id="kpres"> 한국 대통령</label>
     </div>
     <div class="board">
       <div class="plot">
@@ -43,16 +46,21 @@
           <p class="note">공화당은 보수, 민주당은 진보로 표시했습니다. 누르면 그 임기를 크게 봅니다.</p>
           <ul id="presidents" class="picks"></ul>
         </div>
+        <div id="kpres-box" hidden>
+          <h3>한국 대통령 집권일</h3>
+          <p class="note">소속 정당의 일반적인 분류를 따라 보수와 진보로 표시했습니다. 띠가 빈 곳은 권한대행이 맡은 기간입니다. 누르면 그 임기를 크게 봅니다.</p>
+          <ul id="kpresidents" class="picks"></ul>
+        </div>
       </div>
       <div class="lists">
-        <fieldset><legend>가격</legend><div id="list-price"></div></fieldset>
+        <fieldset><legend id="legend-price">가격</legend><div id="list-price"></div></fieldset>
         <fieldset><legend>금리와 경제 지표</legend><div id="list-rate"></div></fieldset>
       </div>
     </div>
     <details id="table-box"><summary>표로 보기</summary><div class="scroll"><table id="table"></table></div></details>
   </section>
 
-  <section aria-labelledby="h-guess">
+  <section aria-labelledby="h-guess" data-tab="stock">
     <h2 id="h-guess">지표로 추측해 보기</h2>
     <p class="lead">지표가 지금과 비슷했던 과거의 달을 찾아, 그 뒤 주가가 어떻게 움직였는지 보여 줍니다.</p>
     <div class="filters">
@@ -65,8 +73,14 @@
   </section>
 </main>
 <footer>
+  <div data-tab="apt" hidden>
+    <p>출처는 <a href="https://kbland.kr/">KB부동산</a> 월간 아파트 가격지수와 평균 가격, <a href="https://fred.stlouisfed.org/">FRED</a>의 금리입니다.</p>
+    <p>선은 가격지수로 그리고, 목록과 말풍선의 금액은 평균 가격입니다. 지수는 1986년 1월부터 있고 경기는 2003년 6월부터 있습니다. 평균 가격은 지역에 따라 2008년 12월이나 2011년 6월부터 있습니다. 지수와 평균 가격은 계산 방법이 달라 오른 비율이 서로 다를 수 있습니다. 물가 상승은 반영하지 않았습니다.</p>
+  </div>
+  <div data-tab="stock">
   <p>출처는 <a href="https://finance.yahoo.com/">Yahoo Finance</a>, <a href="https://fred.stlouisfed.org/">FRED(미국 세인트루이스 연준)</a>, <a href="https://www.worldbank.org/en/research/commodity-markets">세계은행</a>, <a href="https://github.com/coinmetrics/data">Coin Metrics</a>입니다.</p>
   <p>코스피는 기준일인 1980년 1월 4일(100)에서 시작합니다. 1980년은 중간 값이 없어 직선으로 이었습니다. 1981년 1월부터 1996년 12월 10일까지는 OECD 월평균 지수를 환산한 값이고, 그 뒤는 실제 종가입니다. 금과 은은 2000년 8월까지 월평균 가격입니다. 금과 은은 1온스, 유가는 1배럴 가격입니다. 3년이 넘은 자료는 주마다 마지막 값만 표시합니다.</p>
+  </div>
 </footer>
 <script src="app.js"></script>
 </body>

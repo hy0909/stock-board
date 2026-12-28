@@ -22,6 +22,14 @@ const SERIES = [
   { id: "curve", name: "장단기 금리 차", pane: "rate", c: 7, f: v => num(v, 2) + "%p" },
   { id: "vix", name: "변동성 지수(VIX)", short: "VIX", pane: "rate", c: 8, f: v => num(v, 1) },
 ];
+const REGIONS = [["kr", "전국", 1], ["seoul", "서울", 1], ["gangnam", "강남 11개구", 1], ["gangbuk", "강북 14개구", 1], ["busan", "부산", 1], ["gyeonggi", "경기"], ["incheon", "인천"], ["daegu", "대구"]]
+  .map(([id, name, on], i) => ({ id, name, on, region: true, pane: "price", c: i + 1, f: v => "지수 " + num(v, 1) }));
+const byId = id => SERIES.find(s => s.id === id);
+const TABS = {
+  stock: { series: SERIES, title: "주가와 지표 비교", price: "가격" },
+  apt: { series: [...REGIONS, { ...byId("krcall"), on: 1, c: 1 }, { ...byId("fedfunds"), on: 0, c: 2 }, { ...byId("us10y"), on: 0, c: 3 }], title: "한국 아파트 가격과 금리 비교", price: "아파트 (평균 가격)" },
+};
+const eok = v => num(v / 1e4, 1) + "억 원";
 // 추측에 쓰는 지표. lag: 다음 달에야 알 수 있는 값이라 한 달 늦춰 비교. chg: 1년 전과 견준 변화로 비교, 없으면 값 자체로 비교
 const CLUES = [
   { id: "fedfunds", lag: 1, chg: "p", why: "금리를 올리면 돈을 빌리는 비용이 늘어 주가에 부담이 됩니다." },
@@ -53,7 +61,17 @@ const PRESIDENTS = [
   ["1969-01-20", "닉슨", "보수"], ["1974-08-09", "포드", "보수"], ["1977-01-20", "카터", "진보"], ["1981-01-20", "레이건", "보수"],
   ["1989-01-20", "부시", "보수", "아버지 부시"], ["1993-01-20", "클린턴", "진보"], ["2001-01-20", "부시", "보수", "아들 부시"], ["2009-01-20", "오바마", "진보"],
   ["2017-01-20", "트럼프", "보수"], ["2021-01-20", "바이든", "진보"], ["2025-01-20", "트럼프", "보수"],
-].map(([a, name, camp, full], i, all) => ({ a: Date.parse(a) / 864e5, b: all[i + 1] ? Date.parse(all[i + 1][0]) / 864e5 : Infinity, name, camp, full: `${full || name}(${camp})`, cls: camp === "보수" ? "right" : "left" }));
+].map(([a, name, camp, full], i, all) => term(a, all[i + 1] && all[i + 1][0], name, camp, full));
+// 한국 대통령 취임일과 퇴임일. 비는 기간은 권한대행이 맡은 때다
+const KR_PRESIDENTS = [
+  ["1963-12-17", "1979-10-26", "박정희", "보수"], ["1979-12-06", "1980-08-16", "최규하", "무소속"], ["1980-09-01", "1988-02-25", "전두환", "보수"],
+  ["1988-02-25", "1993-02-25", "노태우", "보수"], ["1993-02-25", "1998-02-25", "김영삼", "보수"], ["1998-02-25", "2003-02-25", "김대중", "진보"],
+  ["2003-02-25", "2008-02-25", "노무현", "진보"], ["2008-02-25", "2013-02-25", "이명박", "보수"], ["2013-02-25", "2017-03-10", "박근혜", "보수"],
+  ["2017-05-10", "2022-05-10", "문재인", "진보"], ["2022-05-10", "2025-04-04", "윤석열", "보수"], ["2025-06-04", null, "이재명", "진보"],
+].map(x => term(...x));
+function term(a, b, name, camp, full) {
+  return { a: Date.parse(a) / 864e5, b: b ? Date.parse(b) / 864e5 : Infinity, name, camp, full: `${full || name}(${camp})`, cls: { 보수: "right", 진보: "left" }[camp] || "none" };
+}
 const RANGES = [["1년", 1], ["3년", 3], ["5년", 5], ["10년", 10], ["20년", 20], ["전체", 0]];
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -63,8 +81,15 @@ const day = s => Math.round(Date.parse(s) / DAY);
 const dot = d => iso(d).replace(/-/g, ".");
 const color = s => `var(--c${s.c})`;
 const signed = (v, n = 1) => (v > 0 ? "+" : "") + num(v, n);
-let data, first, last;
-const state = { from: 0, to: 0, range: 0, log: true, crash: true, pres: true, on: new Set(SERIES.filter(s => s.on).map(s => s.id)), target: "nasdaq", horizon: 12 };
+let data, first, last, tab = "stock";
+const fresh = t => ({ from: 0, to: 0, range: 0, log: true, crash: t === "stock", pres: t === "stock", kpres: false, deal: "sale", on: new Set(TABS[t].series.filter(s => s.on).map(s => s.id)), ready: false });
+const states = { stock: fresh("stock"), apt: fresh("apt") };
+let state = states.stock;
+const ask = { target: "nasdaq", horizon: 12 };
+/** 항목의 자료. 아파트는 매매와 전세 가운데 고른 쪽 */
+const get = s => data[s.region ? `${state.deal}-${s.id}` : s.id];
+/** 아파트 평균 가격(만 원). 자료가 없는 때는 빈 글자 */
+function avgAt(s, d) { if (!s.region) return ""; const a = data[`${state.deal}Avg-${s.id}`], i = at(a.d, d); return i >= 0 && d - a.d[i] <= STALE ? eok(a.v[i]) : ""; }
 
 /** d 이하인 마지막 위치 (없으면 -1) */
 function at(arr, d) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m] <= d ? lo = m + 1 : hi = m; } return lo - 1; }
@@ -88,14 +113,17 @@ function setRange(years) {
   state.log = !years || years >= 10;
   syncInputs(); draw();
 }
-function syncInputs() { $("from").value = iso(state.from); $("to").value = iso(state.to); $("log").checked = state.log; }
+function syncInputs() {
+  $("from").value = iso(state.from); $("to").value = iso(state.to); $("log").checked = state.log;
+  for (const k of ["crash", "pres", "kpres"]) { $(k).checked = state[k]; $(k + "-box").hidden = !state[k]; }
+}
 
 function lists() {
-  for (const pane of ["price", "rate"]) $("list-" + pane).replaceChildren(...SERIES.filter(s => s.pane === pane).map(s => {
-    const v = data[s.id].v, box = el("input", { type: "checkbox", checked: state.on.has(s.id) });
+  for (const pane of ["price", "rate"]) $("list-" + pane).replaceChildren(...TABS[tab].series.filter(s => s.pane === pane).map(s => {
+    const { d, v } = get(s), box = el("input", { type: "checkbox", checked: state.on.has(s.id) });
     box.onchange = () => { box.checked ? state.on.add(s.id) : state.on.delete(s.id); draw(); };
     const key = el("span", { className: "key" }); key.style.background = color(s);
-    return el("label", { className: "item", title: dot(data[s.id].d.at(-1)) + " 기준" }, box, key, el("span", { textContent: s.name }), el("span", { className: "val", textContent: s.f(v.at(-1)) }));
+    return el("label", { className: "item", title: dot(d.at(-1)) + " 기준" }, box, key, el("span", { textContent: s.name }), el("span", { className: "val", textContent: avgAt(s, d.at(-1)) || s.f(v.at(-1)) }));
   }));
 }
 
@@ -105,11 +133,12 @@ function zoom(a, b) {
   state.range = null; state.log = false; syncInputs(); syncRange(); draw();
   $("chart").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
-function presidents() {
-  $("presidents").replaceChildren(...PRESIDENTS.map(p => {
+function presidents(id, list) {
+  $(id).replaceChildren(...list.map(p => {
     const b = el("button", { type: "button" }, el("i", { className: p.cls }), el("span", {}, el("b", { textContent: p.full }), el("small", { textContent: dot(p.a) + " 취임" })));
     b.onclick = () => zoom(p.a, p.b);
-    return el("li", {}, b);
+    const li = el("li", {}, b); li.dataset.end = p.b;
+    return li;
   }));
 }
 function crashes() {
@@ -123,7 +152,7 @@ function crashes() {
 
 /** 기간 안의 점과 기준값 */
 function slice(s) {
-  const { d, v } = data[s.id], a = at(d, state.from - 1) + 1, b = at(d, state.to) + 1;
+  const { d, v } = get(s), a = at(d, state.from - 1) + 1, b = at(d, state.to) + 1;
   return { s, d: d.slice(a, b), v: v.slice(a, b), base: v[a] };
 }
 
@@ -153,11 +182,11 @@ function timeTicks(a, b, w) {
   return out;
 }
 
-let hover = null, syncRange;
+let hover = null, syncRange, syncDeal;
 function draw() {
   const host = $("chart"), W = Math.max(280, host.clientWidth), small = W < 640;
   $("tip").hidden = true;
-  const all = SERIES.filter(s => state.on.has(s.id)).map(slice).filter(x => x.d.length > 1);
+  const all = TABS[tab].series.filter(s => state.on.has(s.id)).map(slice).filter(x => x.d.length > 1);
   const price = all.filter(x => x.s.pane === "price"), rate = all.filter(x => x.s.pane === "rate");
   table(all);
   if (!all.length) { hover = null; $("base").textContent = ""; host.replaceChildren(el("p", { className: "empty", textContent: state.on.size ? "이 기간에는 표시할 자료가 없습니다. 기간을 넓혀 주세요." : "표시할 항목을 목록에서 골라 주세요." })); return; }
@@ -173,8 +202,8 @@ function draw() {
   const TOP = 30 + lanes.length * 18, GAP = 46, BOT = 26;
   const hp = price.length ? (rate.length ? (small ? 250 : 340) : (small ? 340 : 500)) : 0;
   const hr = rate.length ? (price.length ? (small ? 140 : 180) : (small ? 340 : 500)) : 0;
-  const END = TOP + hp + (hp && hr ? GAP : 0) + hr, H = END + BOT + (state.pres ? 44 : 0);
-  const terms = !state.pres ? [] : PRESIDENTS.filter(p => p.b > state.from && p.a < state.to);
+  const END = TOP + hp + (hp && hr ? GAP : 0) + hr, rowsOf = [["pres", "미국", PRESIDENTS], ["kpres", "한국", KR_PRESIDENTS]].filter(r => state[r[0]])
+    .map(([key, country, list]) => ({ key, country, terms: list.filter(p => p.b > state.from && p.a < state.to) })), H = END + BOT + (rowsOf.length ? 6 + rowsOf.length * 38 : 0);
   const X = d => L + (d - state.from) / (state.to - state.from) * (W - L - R);
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: "img", "aria-label": "주가와 지표 선그래프. 좌우 화살표 키로 날짜별 값을 볼 수 있습니다. 같은 값은 표로 보기에도 있습니다." });
   const ticks = timeTicks(state.from, state.to, W - L - R);
@@ -189,7 +218,7 @@ function draw() {
     root.append(svg("text", { x: 0, y: top === TOP ? 18 : top - 12, class: "pane" }, title));
     for (const m of marks) root.append(svg("rect", { x: m.x, y: top, width: m.w, height: h, class: "crash" }));
     for (const [d] of ticks) root.append(svg("line", { x1: X(d), x2: X(d), y1: top, y2: top + h, stroke: "var(--grid)" }));
-    for (const p of terms) if (p.a > state.from) root.append(svg("line", { x1: X(p.a), x2: X(p.a), y1: top, y2: top + h, class: "term" }));
+    for (const r of rowsOf) for (const p of r.terms) if (p.a > state.from) root.append(svg("line", { x1: X(p.a), x2: X(p.a), y1: top, y2: top + h, class: "term " + r.key }));
     const asPct = isPrice && hi < 4;
     for (const t of log ? logTicks(lo, hi) : linTicks(lo, hi, h > 200 ? 6 : 4)) {
       const strong = isPrice ? t === 1 : t === 0;
@@ -213,18 +242,21 @@ function draw() {
     return list.map(x => ({ ...x, y: i => Y(val(x, i)), rel: isPrice ? i => (x.v[i] / x.base - 1) * 100 : null }));
   };
   const rows = [];
-  if (hp) rows.push(...pane(price, TOP, hp, "가격 (기간 시작 대비)", true));
+  if (hp) rows.push(...pane(price, TOP, hp, (state.deal === "rent" ? "전세 가격지수" : tab === "apt" ? "매매 가격지수" : "가격") + " (기간 시작 대비)", true));
   if (hr) rows.push(...pane(rate, TOP + hp + (hp ? GAP : 0), hr, rate.some(x => x.s.id === "vix") ? "금리와 경제 지표 (%, VIX는 지수)" : "금리와 경제 지표 (%)", false));
   ticks.forEach(([d, t]) => root.append(svg("text", { x: Math.min(X(d), W - 18), y: END + 20, "text-anchor": "middle" }, t)));
-  if (terms.length) root.append(svg("text", { x: L - 8, y: END + 52, "text-anchor": "end" }, "대통령"));
+  rowsOf.forEach(({ country, terms }, n) => {
+  const y = END + 32 + n * 38;
+  root.append(svg("text", { x: L - 8, y: y + 13, "text-anchor": "end" }, country), svg("text", { x: L - 8, y: y + 27, "text-anchor": "end" }, "대통령"));
   terms.forEach((p, i) => {
-    const y = END + 32, x0 = X(Math.max(p.a, state.from)), x1 = X(Math.min(p.b, state.to)), w = x1 - x0;
+    const x0 = X(Math.max(p.a, state.from)), x1 = X(Math.min(p.b, state.to)), w = x1 - x0;
     root.append(svg("rect", { x: x0 + .5, y, width: Math.max(1, w - 1), height: 32, class: p.cls }));
     // 칸이 좁으면 두 줄로, 더 좁으면 비워 두고 목록과 말풍선에서 보여 준다. 맨 끝 칸은 오른쪽 여백에 적는다
     const one = p.name.length * 11 + 34, two = Math.max(p.name.length * 11, 28), out = !small && i === terms.length - 1 && w < one;
     if (out) root.append(svg("text", { x: x1 + 6, y: y + 20, class: "name" }, `${p.name}(${p.camp})`));
     else if (w >= one) root.append(svg("text", { x: x0 + w / 2, y: y + 20, "text-anchor": "middle", class: "name" }, `${p.name}(${p.camp})`));
     else if (w >= two) root.append(svg("text", { x: x0 + w / 2, y: y + 14, "text-anchor": "middle", class: "name tight" }, p.name), svg("text", { x: x0 + w / 2, y: y + 26, "text-anchor": "middle", class: "name camp" }, `(${p.camp})`));
+  });
   });
   for (const m of marks) {
     const y = TOP - 10 - m.lane * 18, g = svg("g", { class: "badge" });
@@ -261,12 +293,14 @@ function show(i) {
     h.dots[n].setAttribute("cx", h.X(r.d[j])); h.dots[n].setAttribute("cy", r.y(j));
     const key = el("span", { className: "key" }); key.style.background = color(r.s);
     const g = r.rel && r.rel(j);
-    tip.append(el("div", {}, key, el("strong", { textContent: r.s.f(r.v[j]) }), el("span", { textContent: r.s.name + (r.rel ? g >= 900 ? ` (${times(g / 100 + 1)})` : ` (${signed(g)}%)` : "") })));
+    tip.append(el("div", {}, key, el("strong", { textContent: r.s.f(r.v[j]) }), el("span", { textContent: r.s.name + (r.rel ? g >= 900 ? ` (${times(g / 100 + 1)})` : ` (${signed(g)}%)` : "") + (r.s.region && avgAt(r.s, d) ? ` · 평균 ${avgAt(r.s, d)}` : "") })));
   });
   const c = state.crash && CRASHES.find(c => d >= c.a && d <= c.b);
   if (c) tip.append(el("p", { textContent: `${c.n}. ${c.name}` }));
-  const p = state.pres && PRESIDENTS.find(p => d >= p.a && d < p.b);
-  if (p) tip.append(el("p", { textContent: `대통령: ${p.full}` }));
+  for (const [k, country, list] of [["pres", "미국", PRESIDENTS], ["kpres", "한국", KR_PRESIDENTS]]) {
+    const p = state[k] && list.find(p => d >= p.a && d < p.b);
+    if (p) tip.append(el("p", { textContent: `${country} 대통령: ${p.full}` }));
+  }
   tip.hidden = false;
   const w = tip.offsetWidth, max = h.W - w, left = x + 14 + w <= h.W ? x + 14 : x - 14 - w;
   tip.style.transform = `translate(${Math.max(0, Math.min(max, left))}px,34px)`;
@@ -304,8 +338,8 @@ function study(clue, stock, h, nowMonth) {
   return { now, value: raw.get(lastKey), n: near.length, mid: median(near), up: near.filter(r => r > 0).length / near.length * 100, usual, diff: median(near) - usual };
 }
 function guess() {
-  const stock = monthly(state.target), h = state.horizon, nowMonth = Math.max(...stock.keys());
-  const name = SERIES.find(s => s.id === state.target).name, after = h === 12 ? "1년" : h + "개월";
+  const stock = monthly(ask.target), h = ask.horizon, nowMonth = Math.max(...stock.keys());
+  const name = SERIES.find(s => s.id === ask.target).name, after = h === 12 ? "1년" : h + "개월";
   let better = 0, worse = 0;
   const head = ["지표", "지금", "비슷했던 달", `${after} 뒤 주가`, "오른 비율", "평소", "평소와 차이"];
   const rows = CLUES.map(c => {
@@ -318,21 +352,33 @@ function guess() {
   });
   const same = CLUES.length - better - worse;
   $("verdict").textContent = `지표 ${CLUES.length}개 가운데 ${after} 뒤 ${name}이 평소보다 더 올랐던 쪽은 ${better}개, 덜 올랐던 쪽은 ${worse}개` + (same ? `, 비슷했던 쪽은 ${same}개입니다.` : "입니다.");
-  if (state.target === "kospi") $("verdict").textContent = $("verdict").textContent.replace("코스피이", "코스피가");
+  if (ask.target === "kospi") $("verdict").textContent = $("verdict").textContent.replace("코스피이", "코스피가");
   $("guess").replaceChildren(el("thead", {}, el("tr", {}, ...head.map(t => el("th", { scope: "col", textContent: t })))), el("tbody", {}, ...rows));
 }
 
+const load = async f => { const r = await fetch(f, { cache: "no-cache" }); if (!r.ok) throw new Error(f + " " + r.status); return r.json(); };
+/** 주소 끝이 #apt면 아파트 탭 */
+function openTab() {
+  tab = location.hash === "#apt" ? "apt" : "stock"; state = states[tab];
+  document.querySelectorAll("nav a").forEach(a => a.hash === "#" + tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  document.querySelectorAll("[data-tab]").forEach(n => { n.hidden = n.dataset.tab !== tab; });
+  $("h-chart").textContent = TABS[tab].title; $("legend-price").textContent = TABS[tab].price;
+  const ds = TABS[tab].series.filter(s => tab === "stock" || s.region).map(s => get(s).d);
+  first = tab === "stock" ? data.nasdaq.d[0] : Math.min(...ds.map(d => d[0])); last = Math.max(...ds.map(d => d.at(-1)));
+  for (const id of ["from", "to"]) { $(id).min = iso(first); $(id).max = iso(last); }
+  // 이 탭의 기간보다 앞서 끝난 임기는 목록에서 뺀다
+  document.querySelectorAll("#kpresidents li").forEach(li => { li.hidden = +li.dataset.end <= first; });
+  lists();
+  if (state.ready) { syncInputs(); syncRange(); syncDeal(); draw(); } else { state.ready = true; setRange(0); syncRange(); syncDeal(); }
+}
 async function start() {
-  const res = await fetch("data/market.json", { cache: "no-cache" });
-  if (!res.ok) throw new Error(res.status);
-  const j = await res.json(); data = j.series;
-  first = data.nasdaq.d[0]; last = Math.max(...SERIES.map(s => data[s.id].d.at(-1)));
+  const [j, apt] = await Promise.all([load("data/market.json"), load("data/apt.json")]); data = { ...j.series, ...apt.series };
   const t = new Date(j.updated);
-  $("updated").textContent = `${t.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} 갱신` + (j.failed.length ? ` · 이번에 새로 받지 못한 항목: ${j.failed.map(id => SERIES.find(s => s.id === id).name).join(", ")}` : "");
-  lists(); crashes(); presidents();
+  $("updated").textContent = `${t.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} 갱신` + (j.failed.length ? ` · 이번에 새로 받지 못한 항목: ${j.failed.map(id => SERIES.find(s => s.id === id).name).join(", ")}` : "") + (apt.failed.length ? " · 아파트 자료 일부는 지난 값입니다" : "");
+  crashes(); presidents("presidents", PRESIDENTS); presidents("kpresidents", KR_PRESIDENTS);
+  syncDeal = segment($("deal"), [["매매", "sale"], ["전세", "rent"]], () => state.deal, v => { state.deal = v; lists(); draw(); });
   syncRange = segment($("ranges"), RANGES, () => state.range, setRange);
   for (const id of ["from", "to"]) {
-    $(id).min = iso(first); $(id).max = iso(last);
     $(id).onchange = () => {
       const a = day($("from").value), b = day($("to").value);
       if (!(a >= first && b <= last && b - a >= 7)) return; // 입력 중일 수 있으므로 칸을 벗어날 때 되돌린다
@@ -341,11 +387,10 @@ async function start() {
     $(id).onblur = syncInputs;
   }
   $("log").onchange = () => { state.log = $("log").checked; draw(); };
-  $("crash").onchange = () => { state.crash = $("crash").checked; $("crash-box").hidden = !state.crash; draw(); };
-  $("pres").onchange = () => { state.pres = $("pres").checked; $("pres-box").hidden = !state.pres; draw(); };
-  segment($("target"), [["나스닥", "nasdaq"], ["코스피", "kospi"]], () => state.target, v => { state.target = v; guess(); });
-  segment($("horizon"), [["3개월 뒤", 3], ["6개월 뒤", 6], ["1년 뒤", 12]], () => state.horizon, v => { state.horizon = v; guess(); });
-  setRange(0); guess();
+  for (const k of ["crash", "pres", "kpres"]) $(k).onchange = () => { state[k] = $(k).checked; syncInputs(); draw(); };
+  segment($("target"), [["나스닥", "nasdaq"], ["코스피", "kospi"]], () => ask.target, v => { ask.target = v; guess(); });
+  segment($("horizon"), [["3개월 뒤", 3], ["6개월 뒤", 6], ["1년 뒤", 12]], () => ask.horizon, v => { ask.horizon = v; guess(); });
+  guess(); openTab(); addEventListener("hashchange", openTab);
   let w = 0;
   new ResizeObserver(() => { const n = $("chart").clientWidth; if (n !== w) { w = n; draw(); } }).observe($("chart"));
 }

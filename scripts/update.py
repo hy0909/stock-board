@@ -1,6 +1,7 @@
 """지표를 받아 data/market.json으로 저장한다. 표준 라이브러리만 쓴다.
 
 - data/history.json: 한 번만 받아 둔 옛 자료(코스피 1996년 이전, 금·은 2000년 이전, 코인 초기)
+- data/apt.json: KB부동산 월간 아파트 가격지수(1986년 1월부터)와 평균 가격(만 원)
 - 받기에 실패한 지표는 지난번에 저장한 값을 그대로 둔다.
 """
 import csv, io, json, sys, time, urllib.parse, urllib.request
@@ -100,7 +101,45 @@ def pack(s):
     return {"d": [(d - EPOCH).days for d in s], "v": [float(f"{v:.6g}") for v in s.values()]}
 
 
+# 화면에서 쓰는 이름과 KB부동산 지역 코드
+REGIONS = {"kr": "0000000000", "seoul": "1100000000", "gangnam": "1B0000", "gangbuk": "1A0000",
+           "gyeonggi": "4100000000", "incheon": "2800000000", "busan": "2600000000", "daegu": "2700000000"}
+APT = {"sale": ("priceIndex", "01"), "rent": ("priceIndex", "02"), "saleAvg": ("avgPrc", "01"), "rentAvg": ("avgPrc", "02")}
+
+
+def kb(path, deal):
+    q = urllib.parse.urlencode({"월간주간구분코드": "01", "매물종별구분": "01", "매매전세코드": deal, "지역코드": "", "기간": "60"})
+    body = json.loads(get(f"https://data-api.kbland.kr/bfmstat/weekMnthlyHuseTrnd/{path}?{q}"))["dataBody"]["data"]
+    days = [date(int(m[:4]), int(m[4:]), 15) for m in body["날짜리스트"]]
+    rows = {r["지역코드"]: r["dataList"] for r in body["데이터리스트"]}
+    # 가격지수는 날짜 수보다 값이 3개 많다. 뒤의 3개는 증감률이라 zip으로 버린다
+    return {k: pack({d: v for d, v in zip(days, rows[c]) if v}) for k, c in REGIONS.items()}
+
+
+def update_apt():
+    path = DATA / "apt.json"
+    old = json.loads(path.read_text())["series"] if path.exists() else {}
+    series, failed = {}, []
+    for key, args in APT.items():
+        try:
+            new = kb(*args)
+            for r, p in new.items():
+                prev = old.get(f"{key}-{r}")
+                if not p["d"] or prev and (len(p["d"]) < len(prev["d"]) or p["d"][-1] < prev["d"][-1]):
+                    raise ValueError(f"{r}: 지난번보다 자료가 줄었음")
+        except Exception as e:
+            failed.append(key)
+            print(f"실패 아파트 {key}: {e}", file=sys.stderr)
+            new = {r: old[f"{key}-{r}"] for r in REGIONS if f"{key}-{r}" in old}
+        series.update({f"{key}-{r}": p for r, p in new.items()})
+    print("아파트", len(series), "개, 실패", failed)
+    if len(series) == len(APT) * len(REGIONS) and len(failed) < len(APT):
+        now = datetime.now(timezone.utc).isoformat(timespec="minutes")
+        path.write_text(json.dumps({"updated": now, "failed": failed, "series": series}, separators=(",", ":")))
+
+
 def main():
+    update_apt()
     path = DATA / "market.json"
     old = json.loads(path.read_text())["series"] if path.exists() else {}
 
